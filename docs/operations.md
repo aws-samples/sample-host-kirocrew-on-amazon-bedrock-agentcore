@@ -134,6 +134,17 @@ Implemented in `infrastructure/functions/control/` and pinned by
   probed over loopback with a 10s cache and a 4h stuck-busy fuse
   (`KIROCREW_BUSY_*`). The busy→idle transition immediately commits a
   durability checkpoint.
+- **Abandoned pages**: AgentCore does not cancel the invocation behind a
+  browser's EventSource or WebSocket tunnel when the page closes, and the
+  platform's idle clock does not run while an invocation is open. Without
+  a cap such a stream lasted the 60-minute streaming limit, and a sandbox
+  whose user closed the tab without Stop safely ran ~76 minutes. The
+  adapter ends any live stream whose payload transport is `sse` or
+  `websocket` after `heartbeat_timeout_seconds` (180) with no client
+  activity (an invocation or a `/ws` frame; an open page pings every 20 s)
+  and logs `Ending an upstream stream with no client activity`. Measured
+  2026-11-29: page closed at 02:23:07 UTC, stream ended 02:26:21, microVM
+  gone about 02:33. Chat turns and the waker's requests are never cut.
 - **Durability**: checkpoints commit on Stop safely (final), after Kiro
   sign-in/out, every `KIROCREW_CHECKPOINT_INTERVAL_SECONDS` (300) when the
   workspace fingerprint changed, at the busy→idle transition, and on

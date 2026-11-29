@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import json
 import logging
 import secrets
+import time
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -34,6 +36,10 @@ MAX_REQUEST_BYTES: Final = 1024 * 1024
 MAX_WEBSOCKET_FRAME_BYTES: Final = 32 * 1024
 EVENT_CHUNK_BYTES: Final = 16 * 1024
 _ULID_ALPHABET: Final = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+# Payload transports of the browser's long-lived upstream streams (the SPA's
+# EventSource and WebSocket bridges). Chat turns and the waker's requests
+# carry no such transport and are never ended for client inactivity.
+_UPSTREAM_STREAM_TRANSPORTS: Final = frozenset({"sse", "websocket"})
 
 
 class BindingVerificationError(ValueError):
@@ -338,6 +344,9 @@ class AgentCoreAdapter:
         self._jitter = jitter
         self._idempotency = IdempotencyWindow()
         self._events = EventBuffer()
+        # Monotonic time of the last thing a client sent: an invocation or a
+        # WebSocket frame. See _stream_live for why upstream streams need it.
+        self._last_client_activity = time.monotonic()
         self._application = web.Application(client_max_size=MAX_REQUEST_BYTES * 2)
         self._application.add_routes(
             [
@@ -380,6 +389,7 @@ class AgentCoreAdapter:
 
     async def _invocations(self, request: web.Request) -> web.StreamResponse:
         correlation_id = _correlation_id(request.headers.get("x-correlation-id"))
+        self._last_client_activity = time.monotonic()
         try:
             raw = await request.read()
             if len(raw) > MAX_REQUEST_BYTES:
@@ -492,6 +502,7 @@ class AgentCoreAdapter:
                 except TimeoutError:
                     await websocket.close(code=1001, message=b"heartbeat timeout")
                     break
+                self._last_client_activity = time.monotonic()
                 if message.type in {WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR}:
                     break
                 if message.type != WSMsgType.TEXT:
@@ -764,6 +775,48 @@ class AgentCoreAdapter:
             },
         )
         await response.prepare(request)
+        relay = self._relay_live(
+            response, operation, request_id, payload, correlation_id, last_event_id
+        )
+        if payload.get("transport") not in _UPSTREAM_STREAM_TRANSPORTS:
+            return await relay
+        # A browser's upstream EventSource or WebSocket tunnel. When the page
+        # closes, AgentCore does not cancel the invocation behind it: the
+        # stream stays open until the platform's 60-minute streaming limit,
+        # and the platform's idle clock only starts after that, so an
+        # abandoned sandbox ran ~75 minutes instead of ~15. A page that is
+        # still open keeps sending pings (every 20 s, at worst once a minute
+        # in a throttled background tab), so a stream with no client activity
+        # for the heartbeat timeout has nobody left to serve.
+        task = asyncio.ensure_future(relay)
+        check = min(15.0, self._config.heartbeat_timeout_seconds / 4)
+        try:
+            while not task.done():
+                await asyncio.wait({task}, timeout=check)
+                idle = time.monotonic() - self._last_client_activity
+                if not task.done() and idle >= self._config.heartbeat_timeout_seconds:
+                    _LOGGER.info(
+                        "Ending an upstream stream with no client activity for %.0f s.", idle
+                    )
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await task
+                    with contextlib.suppress(ConnectionResetError, RuntimeError):
+                        await response.write_eof()
+                    return response
+            return task.result()
+        finally:
+            task.cancel()
+
+    async def _relay_live(
+        self,
+        response: web.StreamResponse,
+        operation: str,
+        request_id: str,
+        payload: Mapping[str, object],
+        correlation_id: str,
+        last_event_id: int,
+    ) -> web.StreamResponse:
         cursor = last_event_id
         attempt = 0
         try:

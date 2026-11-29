@@ -549,6 +549,125 @@ def test_sse_live_stream_stops_when_the_client_disconnects() -> None:
     asyncio.run(scenario())
 
 
+class QuietUpstreamBackend:
+    """An upstream stream that accepts and then waits, like an idle EventSource."""
+
+    def __init__(self) -> None:
+        self.closed = False
+
+    async def execute(
+        self,
+        operation: str,
+        request_id: str,
+        payload: Mapping[str, object],
+    ) -> AsyncIterator[tuple[str, Mapping[str, object]]]:
+        del operation, request_id, payload
+        try:
+            yield "request.accepted", {"status": 200}
+            await asyncio.sleep(3600)
+        finally:
+            self.closed = True
+
+    async def cancel(self, request_id: str) -> bool:
+        del request_id
+        return False
+
+
+def upstream_stream(binding: str, transport: str) -> dict[str, object]:
+    return invocation(
+        binding,
+        operation="kirocrew.http",
+        payload={
+            "method": "GET",
+            "path": "/api/events",
+            "transport": transport,
+            "headers": {},
+            "body": "",
+        },
+    )
+
+
+@pytest.mark.parametrize("transport", ["sse", "websocket"])
+def test_an_upstream_stream_ends_when_no_client_is_left(transport: str) -> None:
+    # AgentCore keeps the invocation open after the page closes, so without
+    # this the stream held the microVM for the platform's 60-minute limit.
+    async def scenario() -> None:
+        backend = QuietUpstreamBackend()
+        fixture = runtime_fixture(backend=backend, heartbeat_timeout=0.2)
+        async with socket_client(fixture.adapter) as (session, base):
+            response = await session.post(
+                f"{base}/invocations",
+                json=upstream_stream(fixture.binding, transport),
+                headers=headers(Accept="text/event-stream"),
+            )
+            assert response.status == 200
+            body = await asyncio.wait_for(response.read(), 5)
+            assert b"request.accepted" in body
+        assert backend.closed
+
+    asyncio.run(scenario())
+
+
+def test_an_upstream_stream_stays_open_while_the_client_is_active() -> None:
+    async def scenario() -> None:
+        backend = QuietUpstreamBackend()
+        fixture = runtime_fixture(backend=backend, heartbeat_timeout=0.2)
+        async with socket_client(fixture.adapter) as (session, base):
+            response = await session.post(
+                f"{base}/invocations",
+                json=upstream_stream(fixture.binding, "sse"),
+                headers=headers(Accept="text/event-stream"),
+            )
+            assert response.status == 200
+            reader = asyncio.ensure_future(response.read())
+            async with session.ws_connect(f"{base}/ws") as websocket:
+                for _ in range(8):
+                    # Any frame counts as the page being alive, even one the
+                    # adapter rejects.
+                    await websocket.send_str("{}")
+                    await asyncio.sleep(0.05)
+                    assert not reader.done()
+            body = await asyncio.wait_for(reader, 5)
+            assert b"request.accepted" in body
+        assert backend.closed
+
+    asyncio.run(scenario())
+
+
+def test_a_chat_stream_is_never_ended_for_client_inactivity() -> None:
+    async def scenario() -> None:
+        backend = QuietUpstreamBackend()
+        fixture = runtime_fixture(backend=backend, heartbeat_timeout=0.05)
+        async with socket_client(fixture.adapter) as (session, base):
+            response = await session.post(
+                f"{base}/invocations",
+                json=invocation(fixture.binding),
+                headers=headers(Accept="text/event-stream"),
+            )
+            reader = asyncio.ensure_future(response.read())
+            await asyncio.sleep(0.3)
+            assert not reader.done()
+            reader.cancel()
+            response.close()
+
+    asyncio.run(scenario())
+
+
+def test_an_upstream_stream_that_finishes_returns_normally() -> None:
+    async def scenario() -> None:
+        fixture = runtime_fixture(heartbeat_timeout=5)
+        async with socket_client(fixture.adapter) as (session, base):
+            response = await session.post(
+                f"{base}/invocations",
+                json=upstream_stream(fixture.binding, "sse"),
+                headers=headers(Accept="text/event-stream"),
+            )
+            assert response.status == 200
+            assert b"request.completed" in await asyncio.wait_for(response.read(), 5)
+
+    asyncio.run(scenario())
+
+
 class MidStreamFlakyBackend:
     """Yields one event, then fails transiently — a broken live stream."""
 

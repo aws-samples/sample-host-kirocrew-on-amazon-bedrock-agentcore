@@ -31,15 +31,22 @@ from typing import Final
 
 _LOGGER = logging.getLogger(__name__)
 
-#: Paths pinned when ``KIROCREW_PIN_PATHS`` is unset: the Kiro CLI binaries and
-#: the bundled KAS engine, which together are what a first chat starts.
+#: Paths pinned when ``KIROCREW_PIN_PATHS`` is unset, in priority order (the
+#: byte ceiling drops what does not fit from the end): the bundled KAS engine
+#: and the Kiro CLI that a first chat starts, then the embedding model the
+#: gateway loads at start and git, which the team-context sync runs first.
 DEFAULT_PATHS: Final = (
+    "/opt/kirocrew-kas",
     "/usr/local/bin/kiro-cli",
     "/usr/local/bin/kiro-cli-chat",
-    "/opt/kirocrew-kas",
+    "/opt/kirocrew/models",
+    "/usr/bin/git",
+    "/usr/lib/git-core",
 )
-#: A ceiling so a misconfigured path list cannot pin the whole image.
-MAX_BYTES: Final = 1024 * 1024 * 1024
+#: A ceiling so a misconfigured path list cannot pin the whole image. Pinned
+#: pages are resident in every session restored from the snapshot, so they
+#: count toward each session's memory.
+MAX_BYTES: Final = 1536 * 1024 * 1024
 
 _PROT_READ: Final = 0x1
 _MAP_SHARED: Final = 0x01

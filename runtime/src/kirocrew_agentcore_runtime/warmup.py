@@ -36,6 +36,8 @@ from typing import Final, Protocol
 
 from aiohttp import web
 
+from kirocrew_agentcore_runtime import filepin
+
 _LOGGER = logging.getLogger(__name__)
 
 WARMUP_PATH: Final = "/warmup"
@@ -135,6 +137,10 @@ class WarmupHook:
     #: should hold (the fork server's imported modules) is in memory.
     prepare_memory: Callable[[float], bool] = lambda _budget: False
     memory_budget_seconds: float = MEMORY_BUDGET_SECONDS
+    #: Maps the given paths until the deadline; returns (files, bytes).
+    pin_files: Callable[[Iterable[str], float], tuple[int, int]] = field(
+        default=lambda paths, deadline: filepin.pin(paths, deadline=deadline)
+    )
     last: dict[str, object] = field(default_factory=dict)
 
     async def handle(self, request: web.Request) -> web.Response:
@@ -150,9 +156,18 @@ class WarmupHook:
             # server, which forks each session's gateway (forkserver.py).
             started = self.clock()
             ready = await asyncio.to_thread(self.prepare_memory, self.memory_budget_seconds)
+            # In the same budget: pages mapped now are in the snapshot, so the
+            # first chat's kiro-cli and KAS reads are not cold (filepin.py).
+            files, pinned = await asyncio.to_thread(
+                self.pin_files,
+                filepin.configured_paths(self.environment),
+                started + self.memory_budget_seconds,
+            )
             self.last = {
                 "type": "memory",
                 "outcome": "forkserver-ready" if ready else "forkserver-unavailable",
+                "pinned_files": files,
+                "pinned_mib": pinned // (1024 * 1024),
                 "seconds": round(self.clock() - started, 1),
             }
         else:

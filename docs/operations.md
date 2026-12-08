@@ -273,6 +273,37 @@ reads, or the model call) has not been measured; the runtime logs carry no
 chat timing, so measuring it means running V2 with timing added. Switch to
 V2 once that first chat is close to V1's.
 
+**Update (2026-12-08): pinning the files a session reads first.** On V2 the
+build warmup's `memory` call now maps those files in the long-lived runtime
+process and touches every page (`runtime/src/kirocrew_agentcore_runtime/filepin.py`),
+so they are resident in the snapshot instead of fetched lazily after each
+restore. The C `mmap` is called directly and each descriptor closed at once,
+which is what the earlier `feat/v2-page-pin` attempt lacked (it ran out of
+descriptors and pinned 1,020 of 5,131 files). V1 has no warmup call, so V1
+is unchanged. `KIROCREW_PIN_PATHS` overrides the list and
+`KIROCREW_PIN_FILES=0` turns pinning off. Pinned pages count toward each
+session's memory.
+
+Measured on a separate V2 test runtime with the same image and the same
+test account (~880 MiB home), three runs each, against the live V1 runtime:
+
+| | Sign-in to ready | First chat (new conversation, one-line answer) |
+|---|---|---|
+| V1 (live) | 29–34 s | 5–6 s |
+| V2, no pin | 39–45 s | 56–62 s |
+| V2, Kiro CLI and KAS pinned (489 MiB) | 43–51 s | 14–17 s |
+| V2, KAS, embedding model and git pinned (896 MiB) | 34–40 s | 5–17 s (turn time shown in the chat) |
+
+The extra V2 start time came from two steps that are fast on V1: the
+team-context sync (git) took about 7 s after the restore instead of about
+1 s, and the gateway took 16–19 s to report ready instead of 9–12 s (the
+step that waits longest is its port answering: 11–13 s instead of 4–6 s).
+With the embedding model and git pinned, sign-in to ready dropped to
+34–40 s; the per-step logs of those three runs have not been read yet, so
+which of the two steps recovered is not confirmed. The default list now
+pins all of them (about 1.1 GiB). Still V1 until a V2 run with the full
+default list matches V1's numbers.
+
 Why V2 did not help before the fork server (analysis of 2026-11-23):
 
 - The root cause is when the gateway starts. V2 snapshots the microVM once

@@ -32,20 +32,29 @@ from typing import Final
 _LOGGER = logging.getLogger(__name__)
 
 #: Paths pinned when ``KIROCREW_PIN_PATHS`` is unset, in priority order (the
-#: byte ceiling drops what does not fit from the end): the bundled KAS engine
-#: and the Kiro CLI that a first chat starts, then the embedding model the
-#: gateway loads at start and git, which the team-context sync runs first.
+#: byte ceiling drops what does not fit from the end): the bundled KAS engine,
+#: the Kiro CLI and the node binary that a first chat starts, then the
+#: embedding model the gateway loads at start and git, which the
+#: team-context sync runs first, then the Python code that every process
+#: started after the restore imports (the gateway's own imports are already
+#: in the fork server; the CLI and MCP server processes are not).
+#:
+#: An entry may end in ``@`` and a comma-separated list of file suffixes:
+#: only files with one of them are pinned, so a library tree is pinned
+#: without the static assets shipped inside it.
 DEFAULT_PATHS: Final = (
     "/opt/kirocrew-kas",
     "/usr/local/bin/kiro-cli",
     "/usr/local/bin/kiro-cli-chat",
+    "/usr/local/bin/node",
     "/opt/kirocrew/models",
     "/usr/bin/git",
     "/usr/lib/git-core",
+    "/usr/local/lib/python3.12@.pyc,.so,.py",
 )
 #: A ceiling so a misconfigured path list cannot pin the whole image. Pinned
 #: pages are resident in every session restored from the snapshot, so they
-#: count toward each session's memory.
+#: count toward each session's memory. ``KIROCREW_PIN_MAX_MIB`` overrides it.
 MAX_BYTES: Final = 1536 * 1024 * 1024
 
 _PROT_READ: Final = 0x1
@@ -70,17 +79,35 @@ def _libc() -> ctypes.CDLL:
     return libc
 
 
+def _split(entry: str) -> tuple[str, tuple[str, ...]]:
+    path, marker, suffixes = entry.partition("@")
+    if not marker:
+        return entry, ()
+    return path, tuple(part for part in suffixes.split(",") if part)
+
+
 def _regular_files(paths: Iterable[str]) -> Iterator[Path]:
     for raw in paths:
-        root = Path(raw)
+        location, suffixes = _split(raw)
+        root = Path(location)
         if root.is_file() and not root.is_symlink():
             yield root
         elif root.is_dir():
             for directory, _dirs, names in os.walk(root):
                 for name in sorted(names):
+                    if suffixes and not name.endswith(suffixes):
+                        continue
                     path = Path(directory, name)
                     if path.is_file() and not path.is_symlink():
                         yield path
+
+
+def configured_max_bytes(environment: Mapping[str, str]) -> int:
+    """The byte ceiling: ``KIROCREW_PIN_MAX_MIB`` when it is a positive integer."""
+    value = environment.get("KIROCREW_PIN_MAX_MIB", "")
+    if value.isdigit() and int(value) > 0:
+        return int(value) * 1024 * 1024
+    return MAX_BYTES
 
 
 def configured_paths(environment: Mapping[str, str]) -> tuple[str, ...]:
@@ -105,6 +132,7 @@ def pin(
 ) -> tuple[int, int]:
     """Map and touch every regular file under ``paths``; return (files, bytes).
 
+    A path may carry a suffix filter (``/dir@.py,.so``).
     Stops at ``deadline`` (a ``clock`` reading), keeping what it pinned.
     Never raises: a file that cannot be mapped is skipped, and a host without
     a C library mmap pins nothing.

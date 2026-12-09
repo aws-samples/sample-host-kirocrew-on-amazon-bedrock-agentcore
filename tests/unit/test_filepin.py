@@ -79,3 +79,21 @@ def test_configured_paths() -> None:
     assert filepin.configured_paths({}) == filepin.DEFAULT_PATHS
     assert filepin.configured_paths({"KIROCREW_PIN_FILES": "0"}) == ()
     assert filepin.configured_paths({"KIROCREW_PIN_PATHS": "/a::/b"}) == ("/a", "/b")
+
+
+def test_a_suffix_filter_pins_only_matching_files(tmp_path: Path) -> None:
+    package = tmp_path / "pkg"
+    (package / "static").mkdir(parents=True)
+    (package / "mod.py").write_bytes(b"p" * 5)
+    (package / "ext.so").write_bytes(b"s" * 7)
+    (package / "static" / "app.js").write_bytes(b"j" * 100)
+
+    assert filepin.pin([f"{package}@.py,.so"]) == (2, 12)
+    assert filepin.pin([f"{package}@"]) == (3, 112)
+
+
+def test_configured_max_bytes() -> None:
+    assert filepin.configured_max_bytes({}) == filepin.MAX_BYTES
+    assert filepin.configured_max_bytes({"KIROCREW_PIN_MAX_MIB": "2"}) == 2 * 1024 * 1024
+    assert filepin.configured_max_bytes({"KIROCREW_PIN_MAX_MIB": "0"}) == filepin.MAX_BYTES
+    assert filepin.configured_max_bytes({"KIROCREW_PIN_MAX_MIB": "lots"}) == filepin.MAX_BYTES

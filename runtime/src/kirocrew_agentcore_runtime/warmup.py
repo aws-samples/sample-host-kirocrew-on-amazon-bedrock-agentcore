@@ -139,7 +139,9 @@ class WarmupHook:
     memory_budget_seconds: float = MEMORY_BUDGET_SECONDS
     #: Maps the given paths until the deadline; returns (files, bytes).
     pin_files: Callable[[Iterable[str], float], tuple[int, int]] = field(
-        default=lambda paths, deadline: filepin.pin(paths, deadline=deadline)
+        default=lambda paths, deadline: filepin.pin(
+            paths, max_bytes=filepin.configured_max_bytes(os.environ), deadline=deadline
+        )
     )
     last: dict[str, object] = field(default_factory=dict)
 

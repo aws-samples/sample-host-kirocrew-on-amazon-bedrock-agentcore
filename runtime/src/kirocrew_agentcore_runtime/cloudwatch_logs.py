@@ -15,7 +15,7 @@ import threading
 import uuid
 from typing import Any
 
-from kirocrew_agentcore_runtime.snapshot import RestoreDetector
+from kirocrew_agentcore_runtime.snapshot import RestoreDetector, reseed
 
 _BATCH_LIMIT = 100
 _FLUSH_SECONDS = 5.0
@@ -86,9 +86,12 @@ class CloudWatchLogHandler(logging.Handler):
                 return
             batch, self._buffer = self._buffer[:_BATCH_LIMIT], self._buffer[_BATCH_LIMIT:]
         try:
-            if self._generated and self._restores.restored():
-                self._stream = _new_stream_name()
-                self._stream_ready = False
+            if self._restores.restored():
+                # This flush is usually the first TLS connection after a restore.
+                reseed()
+                if self._generated:
+                    self._stream = _new_stream_name()
+                    self._stream_ready = False
             if not self._stream_ready:
                 try:
                     self._client.create_log_stream(

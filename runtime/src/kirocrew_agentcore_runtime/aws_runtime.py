@@ -60,6 +60,7 @@ from kirocrew_agentcore_persistence.restore import (
     RestoreReport,
 )
 
+from kirocrew_agentcore_runtime import snapshot
 from kirocrew_agentcore_runtime.cloudwatch_logs import CloudWatchLogHandler
 from kirocrew_agentcore_runtime.forkserver import ForkServer
 from kirocrew_agentcore_runtime.image_runtime import ImageMetadata
@@ -1036,6 +1037,9 @@ class AwsSessionInitializer:
                             claims.runtime_session_id,
                         )
                 return
+            # First invocation of this session: on Runtime V2 this process was
+            # just restored from the snapshot every session shares.
+            snapshot.reseed()
             self._readiness.restore_complete = False
             self._readiness.loopback_ready = False
             self._readiness.read_only = True

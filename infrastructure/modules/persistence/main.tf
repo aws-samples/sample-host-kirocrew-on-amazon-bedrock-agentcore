@@ -293,6 +293,52 @@ resource "aws_cloudwatch_log_group" "broker" {
   tags              = var.tags
 }
 
+# The broker refuses a container whose sandbox was stopped by raising, which
+# is how the caller learns the refusal, so the Lambda `Errors` metric counts
+# every page left open on a stopped sandbox. This metric counts the broker's
+# failures without that expected refusal, so an alarm on it means a fault.
+resource "aws_cloudwatch_log_metric_filter" "broker_errors" {
+  name           = "${var.prefix}-persistence-broker-errors"
+  log_group_name = aws_cloudwatch_log_group.broker.name
+  pattern        = "\"[ERROR]\" -\"Sandbox is unavailable\""
+
+  metric_transformation {
+    name          = "PersistenceBrokerErrors"
+    namespace     = "KiroCrew/Ops"
+    value         = "1"
+    default_value = "0"
+  }
+}
+
+# A timeout or a crashed runtime logs no [ERROR] line.
+resource "aws_cloudwatch_log_metric_filter" "broker_aborts" {
+  name           = "${var.prefix}-persistence-broker-aborts"
+  log_group_name = aws_cloudwatch_log_group.broker.name
+  pattern        = "?\"Task timed out\" ?\"Runtime exited\""
+
+  metric_transformation {
+    name          = "PersistenceBrokerErrors"
+    namespace     = "KiroCrew/Ops"
+    value         = "1"
+    default_value = "0"
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "broker_errors" {
+  alarm_name          = "${var.prefix}-persistence-broker-errors"
+  alarm_description   = "The persistence broker failed for a reason other than refusing a stopped sandbox."
+  namespace           = "KiroCrew/Ops"
+  metric_name         = "PersistenceBrokerErrors"
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = var.alarm_actions
+  tags                = var.tags
+}
+
 resource "aws_lambda_function" "broker" {
   function_name    = "${var.prefix}-persistence"
   role             = aws_iam_role.broker.arn

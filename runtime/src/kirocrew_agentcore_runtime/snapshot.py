@@ -13,12 +13,27 @@ https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-v2-optimiz
 
 from __future__ import annotations
 
+import os
+import random
+import ssl
 import threading
 import time
 from collections.abc import Callable
 
 # NTP slews and small steps stay well under this; a snapshot restore does not.
 _RESTORE_THRESHOLD_SECONDS = 5.0
+
+
+def reseed() -> None:
+    """Give this process random state that no other restored session shares.
+
+    A process that is alive in the snapshot resumes in every session with the
+    same ``random`` sequence and the same OpenSSL generator state, which
+    OpenSSL uses for the keys of its TLS connections. The operating system's
+    random source is fresh after a restore, so both are reseeded from it.
+    """
+    random.seed()
+    ssl.RAND_add(os.urandom(64), 64.0)
 
 
 class RestoreDetector:

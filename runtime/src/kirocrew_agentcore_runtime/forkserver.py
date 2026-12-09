@@ -69,11 +69,9 @@ def _entry_point() -> Callable[[], object]:
 
 
 def _reseed() -> None:
-    import random
-    import ssl
+    from kirocrew_agentcore_runtime.snapshot import reseed
 
-    random.seed()
-    ssl.RAND_add(os.urandom(64), 64.0)
+    reseed()
 
 
 def _run_child(request: Mapping[str, object], stdout_fd: int) -> int:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+import pytest
 from kirocrew_agentcore_runtime.cloudwatch_logs import CloudWatchLogHandler
 from kirocrew_agentcore_runtime.snapshot import RestoreDetector
 
@@ -116,3 +117,40 @@ def test_an_explicit_log_stream_is_kept_after_a_restore() -> None:
         handler.close()
     assert client.created == ["fixed"]
     assert client.put == ["fixed", "fixed"]
+
+
+def test_reseed_draws_from_the_operating_system(monkeypatch: pytest.MonkeyPatch) -> None:
+    import random
+
+    from kirocrew_agentcore_runtime import snapshot
+
+    added: list[tuple[bytes, float]] = []
+    monkeypatch.setattr("ssl.RAND_add", lambda data, entropy: added.append((data, entropy)))
+    random.seed(7)
+    before = random.getstate()
+
+    snapshot.reseed()
+
+    assert random.getstate() != before
+    assert len(added) == 1 and len(added[0][0]) == 64 and added[0][1] == 64.0
+
+
+def test_a_restore_reseeds_before_the_next_log_upload(monkeypatch: pytest.MonkeyPatch) -> None:
+    from kirocrew_agentcore_runtime import cloudwatch_logs
+
+    calls: list[str] = []
+    monkeypatch.setattr(cloudwatch_logs, "reseed", lambda: calls.append("reseed"))
+    clock = Clock()
+    handler = CloudWatchLogHandler(
+        FakeLogsClient(), "group", stream="fixed", restore_detector=detector(clock)
+    )
+    try:
+        handler.emit(record())
+        handler.flush()
+        assert calls == []
+        clock.restore_after(900)
+        handler.emit(record())
+        handler.flush()
+    finally:
+        handler.close()
+    assert calls == ["reseed"]

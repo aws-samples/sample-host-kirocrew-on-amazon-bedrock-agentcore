@@ -299,8 +299,9 @@ team-context sync (git) took about 7 s after the restore instead of about
 1 s, and the gateway took 16–19 s to report ready instead of 9–12 s (the
 step that waits longest is its port answering: 11–13 s instead of 4–6 s).
 With the embedding model and git pinned, sign-in to ready dropped to
-34–40 s; the per-step logs of those three runs have not been read yet, so
-which of the two steps recovered is not confirmed. The default list now
+34–40 s, and both steps came back to V1's numbers: the team-context sync
+took 1.0–1.7 s and the gateway 10.1–10.4 s (port answering 5.2–5.3 s). The
+default list now
 pins all of them (about 1.1 GiB). Still V1 until a V2 run with the full
 default list matches V1's numbers.
 

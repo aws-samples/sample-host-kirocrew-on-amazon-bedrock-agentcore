@@ -1,0 +1,27 @@
+# node-tar advisories fixed only in tar 8.0.0 (released 2026-11-28). The two
+# copies in the image are not ours to bump yet: npm 11.21.3 and 12.2.3 still
+# bundle tar 7.5.22, and the other copy ships inside the Kiro KAS engine
+# bundle. The image never runs that npm (see runtime/Dockerfile).
+# Each entry expires, so the scan fails again if upstream has not moved by then.
+CVE-2026-140118 exp:2027-03-10
+CVE-2026-140119 exp:2027-03-10
+CVE-2026-140229 exp:2027-03-10
+CVE-2026-140230 exp:2027-03-10
+CVE-2026-140231 exp:2027-03-10
+CVE-2026-140234 exp:2027-03-10
+CVE-2026-140235 exp:2027-03-10
+CVE-2026-140236 exp:2027-03-10
+CVE-2026-140238 exp:2027-03-10
+CVE-2026-140239 exp:2027-03-10
+CVE-2026-140240 exp:2027-03-10
+CVE-2026-140241 exp:2027-03-10
+CVE-2026-140242 exp:2027-03-10
+CVE-2026-140244 exp:2027-03-10
+CVE-2026-140245 exp:2027-03-10
+CVE-2026-140246 exp:2027-03-10
+CVE-2026-140247 exp:2027-03-10
+CVE-2026-140248 exp:2027-03-10
+CVE-2026-140249 exp:2027-03-10
+CVE-2026-140250 exp:2027-03-10
+CVE-2026-140251 exp:2027-03-10
+CVE-2026-140252 exp:2027-03-10

@@ -372,3 +372,36 @@ resource "aws_cloudwatch_metric_alarm" "stranded_schedule" {
   alarm_actions       = var.alarm_actions
   tags                = var.tags
 }
+
+# A wake that restores the sandbox but commits no new checkpoint generation has
+# lost whatever the scheduled job did. The waker logs the outcome of every wake
+# it finishes; this counts the ones that did not persist. No wakes means no
+# data, which is healthy: nobody has a job due.
+resource "aws_cloudwatch_log_metric_filter" "wake_not_persisted" {
+  name           = "${var.prefix}-wake-not-persisted"
+  log_group_name = aws_cloudwatch_log_group.waker.name
+  pattern        = "\"persisted=False\""
+
+  metric_transformation {
+    name          = "WakeNotPersisted"
+    namespace     = "KiroCrew/Ops"
+    value         = "1"
+    default_value = "0"
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "wake_not_persisted" {
+  alarm_name          = "${var.prefix}-wake-not-persisted"
+  alarm_description   = "A scheduled wake finished without persisting a new checkpoint generation."
+  namespace           = "KiroCrew/Ops"
+  metric_name         = "WakeNotPersisted"
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = var.alarm_actions
+  tags                = var.tags
+}
+

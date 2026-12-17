@@ -6,7 +6,7 @@ export default defineConfig({
   build: {
     lib: {
       // index.mjs: the app page. session-control.mjs: the chip under every chat box.
-      entry: { index: 'src/App.tsx', 'session-control': 'src/SessionControl.tsx' },
+      entry: { index: 'src/App.tsx', 'session-control': 'src/SessionControl.tsx', 'read-aloud': 'src/read-aloud.ts', 'stop-reading': 'src/stop-reading.ts' },
       formats: ['es'],
       fileName: (_format, name) => `${name}.mjs`,
     },

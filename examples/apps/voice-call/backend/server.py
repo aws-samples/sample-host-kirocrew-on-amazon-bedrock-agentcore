@@ -254,7 +254,11 @@ async def _stream_pcm(pcm: bytes, rate: int, languages: list[str], mode: str) ->
     )
     out = ""
     for p in parts:
-        if out and re.match(r"[A-Za-z0-9\u00c0-\u024f]", p[:1]) and re.search(r"[A-Za-z0-9\u00c0-\u024f.,!?]$", out):
+        if (
+            out
+            and re.match(r"[A-Za-z0-9\u00c0-\u024f]", p[:1])
+            and re.search(r"[A-Za-z0-9\u00c0-\u024f.,!?]$", out)
+        ):
             out += " "
         out += p
     return out.strip(), (found[0] if found else "")

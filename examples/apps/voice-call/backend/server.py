@@ -23,7 +23,6 @@ settings page says so (GET-free: POST /api/status).
 - Logs carry no recognized or spoken text: only kind, size, language, outcome.
 """
 
-import re
 import asyncio
 import hashlib
 import hmac
@@ -31,6 +30,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import sys
 import time
 import wave
@@ -145,7 +145,7 @@ def _speak_worker(parts: list[str], gen: int) -> None:
             with _speak_lock:
                 if gen != _speak_gen:
                     return
-                _speak_proc = subprocess.Popen(["/usr/bin/afplay", str(f)])
+                _speak_proc = subprocess.Popen(["/usr/bin/afplay", str(f)])  # noqa: S603 fixed binary, our own temp file
                 proc = _speak_proc
             proc.wait()
     _log(kind="speak", ok=True, sentences=len(parts))

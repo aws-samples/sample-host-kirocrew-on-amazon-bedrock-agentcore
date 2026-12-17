@@ -23,6 +23,7 @@ settings page says so (GET-free: POST /api/status).
 - Logs carry no recognized or spoken text: only kind, size, language, outcome.
 """
 
+import re
 import asyncio
 import hashlib
 import hmac
@@ -187,17 +188,41 @@ def _pcm_from_wav(body: bytes) -> tuple[bytes, int]:
 
 
 async def _transcribe_pcm(pcm: bytes, rate: int, languages: list[str]) -> str:
+    """One language: plain. Several: run whole-clip and per-segment language ID side by side.
+
+    Whole-clip ID gets pure foreign speech right ("Buenos días"); per-segment ID gets
+    Chinese mixed with English right. Use whole-clip unless it says Chinese.
+    """
+    if len(languages) < 2:
+        return (await _stream_pcm(pcm, rate, languages, "single"))[0]
+    one, multi = await asyncio.gather(
+        _stream_pcm(pcm, rate, languages, "identify"),
+        _stream_pcm(pcm, rate, languages, "multi"),
+        return_exceptions=True,
+    )
+    if isinstance(one, BaseException) and isinstance(multi, BaseException):
+        raise one
+    if isinstance(one, BaseException):
+        return multi[0]
+    if isinstance(multi, BaseException) or (one[0] and not one[1].startswith("zh")):
+        return one[0]
+    return multi[0] or one[0]
+
+
+async def _stream_pcm(pcm: bytes, rate: int, languages: list[str], mode: str) -> tuple[str, str]:
     from amazon_transcribe.auth import StaticCredentialResolver
     from amazon_transcribe.client import TranscribeStreamingClient
     from amazon_transcribe.handlers import TranscriptResultStreamHandler
 
     parts: list[str] = []
+    found: list[str] = []
 
     class Collector(TranscriptResultStreamHandler):
         async def handle_transcript_event(self, transcript_event):
             for result in transcript_event.transcript.results:
                 if not result.is_partial and result.alternatives:
                     parts.append(result.alternatives[0].transcript)
+                    found.append(getattr(result, "language_code", None) or "")
 
     resolver = None
     if PROFILE:
@@ -211,10 +236,10 @@ async def _transcribe_pcm(pcm: bytes, rate: int, languages: list[str]) -> str:
     )
     # 0.6.x makes language_code a required keyword; None leaves the header out.
     options: dict = {"media_sample_rate_hz": rate, "media_encoding": "pcm", "language_code": None}
-    if len(languages) >= 2:
-        options.update(
-            identify_language=True, language_options=languages, preferred_language=languages[0]
-        )
+    if mode == "multi":
+        options.update(identify_multiple_languages=True, language_options=languages)
+    elif mode == "identify":
+        options.update(identify_language=True, language_options=languages)
     else:
         options["language_code"] = languages[0]
     stream = await client.start_stream_transcription(**options)
@@ -227,7 +252,12 @@ async def _transcribe_pcm(pcm: bytes, rate: int, languages: list[str]) -> str:
     await asyncio.wait_for(
         asyncio.gather(write(), Collector(stream.output_stream).handle_events()), timeout=60
     )
-    return "".join(parts).strip()
+    out = ""
+    for p in parts:
+        if out and re.match(r"[A-Za-z0-9\u00c0-\u024f]", p[:1]) and re.search(r"[A-Za-z0-9\u00c0-\u024f.,!?]$", out):
+            out += " "
+        out += p
+    return out.strip(), (found[0] if found else "")
 
 
 def _signed(method: str, target: str, body: bytes, header: str) -> bool:

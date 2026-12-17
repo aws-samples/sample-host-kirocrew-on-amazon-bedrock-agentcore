@@ -107,6 +107,22 @@ export function nextRate(cur: number, cmd: RateCommand): number {
  * held up by noise; while a recognition is still running, wait up to 3 s more.
  * Returns ms to wait, or 0 to send now.
  */
+/** Words a sentence trails off on when the speaker is not done yet. */
+const TRAILING = /(然后|就是|那个|这个|还有|而且|但是|所以|因为|如果|比如|或者|嗯|呃|啊|and|but|so|because|like|um|uh|e|mas|que|porque)[，,、\s]*$/i
+
+/**
+ * How long to wait for this draft: a finished sentence (ends in 。？！ etc.)
+ * goes after ~1.2 s, one that trails off on a filler or conjunction waits
+ * twice as long, anything else uses the normal wait.
+ */
+export function turnWait(draft: string, autoSendMs: number): number {
+  const t = draft.trim()
+  if (!t) return autoSendMs
+  if (TRAILING.test(t) || /[，,、]$/.test(t)) return autoSendMs * 2
+  if (/[。？！?!.…]$/.test(t)) return Math.min(1200, autoSendMs)
+  return autoSendMs
+}
+
 export function autoSendDelay(now: number, lastTextAt: number, autoSendMs: number, pending: boolean, hearing = false): number {
   const due = lastTextAt + autoSendMs
   if (now < due) return Math.max(500, due - now)

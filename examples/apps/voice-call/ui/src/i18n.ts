@@ -19,7 +19,7 @@ export function setUiLang(l: UiLang): void {
 
 /** The Transcribe language to recognize by default: the UI language. */
 export function defaultSttLanguages(l: UiLang = uiLang()): string {
-  return l === 'zh' ? 'zh-CN' : 'en-US'
+  return l === 'zh' ? 'zh-CN,en-US,es-ES,pt-BR' : 'en-US,zh-CN,es-ES,pt-BR'
 }
 
 const zh = {

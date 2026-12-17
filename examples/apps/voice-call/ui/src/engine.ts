@@ -20,7 +20,7 @@
 import type { AppApi } from '@kirocrew/app-sdk'
 import * as OpenCC from 'opencc-js/t2cn'
 import { defaultSttLanguages, langName, t, uiLang, type Key } from './i18n'
-import { autoSendDelay, forSpeech as forSpeechWith, isJunk, isSpeech, nextRate, rateCommand, splitSentences, type RateCommand } from './text'
+import { autoSendDelay, turnWait, forSpeech as forSpeechWith, isJunk, isSpeech, nextRate, rateCommand, splitSentences, type RateCommand } from './text'
 
 export { isJunk, isSpeech, rateCommand, splitSentences } from './text'
 
@@ -77,11 +77,13 @@ export function hotkeyLabel(id: HotkeyId = loadSettings().hotkey): string {
   return uiLang() === 'zh' ? l.replace('Space', '空格') : l
 }
 const SETTINGS_KEY = 'voice-call.settings.v6'
-const DEFAULTS: Settings = { voice: 'polly', rate: 1.15, maxSpokenChars: 500, silenceMs: 1300, mode: 'manual', fast: true, autoSendMs: 5000, hotkey: 'alt+space', pollyVoices: {}, pollyRates: {}, sttLangs: '' }
+const DEFAULTS: Settings = { voice: 'polly', rate: 1.15, maxSpokenChars: 500, silenceMs: 1300, mode: 'manual', fast: true, autoSendMs: 2500, hotkey: 'alt+space', pollyVoices: {}, pollyRates: {}, sttLangs: '' }
 export function loadSettings(): Settings {
   try {
     const s = { ...DEFAULTS, ...(JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') as Partial<Settings>) }
     if (s.voice === 'me') s.voice = 'polly'
+    // The old 5 s default was saved with the rest; move it to the new 2.5 s.
+    if (s.autoSendMs === 5000) s.autoSendMs = 2500
     return s
   } catch {
     return { ...DEFAULTS }
@@ -190,6 +192,27 @@ const BARGE_MS = 300
 // One upload must stay under the sandbox transport's 1 MiB request limit:
 // 16 kHz mono PCM16 is 32 KB/s, so a 25 s segment is about 800 KB.
 const MAX_UTTER_MS = 25_000
+
+/** Transcribe language code per detected reply language. */
+const STT_CODE: Record<string, string> = {
+  zh: 'zh-CN', en: 'en-US', pt: 'pt-BR', es: 'es-ES', fr: 'fr-FR', it: 'it-IT', de: 'de-DE', ja: 'ja-JP', ko: 'ko-KR', ar: 'ar-AE',
+}
+
+/** Base recognition languages plus the followed one, no duplicates, at most 5. */
+export function withFollow(base: string, follow: string): string {
+  const list = base.split(',').map((x) => x.trim()).filter(Boolean)
+  if (follow && !list.includes(follow)) list.push(follow)
+  return list.slice(0, 5).join(',')
+}
+
+/** The reply's sentences with no Chinese in them (the lesson lines), joined. */
+export function foreignPart(spoken: string): string {
+  return splitSentences(spoken)
+    .flatMap((x) => x.split(/[：:\n]/))
+    .map((x) => x.trim())
+    .filter((x) => !/[\u4e00-\u9fff]/.test(x) && /[A-Za-zÀ-ÿ\u3040-\u30ff\uac00-\ud7af\u0600-\u06ff]{2}/.test(x))
+    .join(' ')
+}
 const PREROLL_FRAMES = 6
 const POLL_MS = 1200
 
@@ -233,6 +256,10 @@ export class VoiceCall {
   /** When the last recognized words arrived; auto mode sends autoSendMs after it. */
   private lastTextAt = 0
   private lastSpoken = ''
+  /** Transcribe code of a foreign language the last reply taught, added to recognition. */
+  private followLang = ''
+  /** Length of the segment being recognized, in seconds. */
+  private segSecs = 0
   private ttsFailed = false
   /** Keeps a phone's screen on during a call; the mic stops when the page sleeps. */
   private wakeLock: { release(): Promise<void> } | null = null
@@ -605,8 +632,12 @@ export class VoiceCall {
   private appSttFailed = false
   private async recognize(wav: Blob): Promise<string> {
     if (!this.appSttFailed) {
-      try {
-        const langs = encodeURIComponent(this.settings.sttLangs || defaultSttLanguages())
+      for (let attempt = 0; attempt < 3; attempt++) try {
+        if (attempt) await new Promise((r) => window.setTimeout(r, 700 * attempt))
+        // Language identification guesses badly on a short clip, so a short
+        // segment is recognized in the base languages only.
+        const follow = this.followLang
+        const langs = encodeURIComponent(withFollow(this.settings.sttLangs || defaultSttLanguages(), follow))
         const res = await this.api.raw(`/apps/voice-call/api/stt?langs=${langs}`, {
           method: 'POST',
           headers: { 'Content-Type': 'audio/wav' },
@@ -614,10 +645,12 @@ export class VoiceCall {
         })
         const body = (await res.json().catch(() => ({}))) as { text?: string; error?: string }
         if (res.ok) return body.text ?? ''
+        // 4xx (no AWS access, bad request) will not fix itself on retry.
+        if (res.status >= 400 && res.status < 500) { this.appSttFailed = true; this.flash(t('stt.fallback', body.error || `HTTP ${res.status}`)); break }
         throw new Error(body.error || `HTTP ${res.status}`)
       } catch (e) {
-        this.appSttFailed = true
-        this.flash(t('stt.fallback', (e as Error).message))
+        // A backend restart or a network blip: retry; never give up for the whole call.
+        if (attempt === 2) throw e
       }
     }
     const form = new FormData()
@@ -632,6 +665,7 @@ export class VoiceCall {
   private async transcribe(chunks: Float32Array[], rate: number): Promise<void> {
     const sendNow = this.mode === 'auto'
     try {
+      this.segSecs = chunks.reduce((n, c) => n + c.length, 0) / rate
       const text = toSimplified((await this.recognize(encodeWav(chunks, rate))).trim())
       if (!this.running) return
       if (isJunk(text)) { this.flash(t('heard.unclear')); return }
@@ -657,7 +691,7 @@ export class VoiceCall {
 
   private armAuto(): void {
     this.clearAuto()
-    const wait = autoSendDelay(Date.now(), this.lastTextAt, this.settings.autoSendMs, this.pending.size > 0, this.inSpeech) || 1
+    const wait = autoSendDelay(Date.now(), this.lastTextAt, turnWait(this.draft, this.settings.autoSendMs), this.pending.size > 0, this.inSpeech) || 1
     this.autoTimer = window.setTimeout(() => void this.flushAuto(), wait)
   }
 
@@ -666,7 +700,7 @@ export class VoiceCall {
     this.autoTimer = null
     if (!this.running || this.mode !== 'auto') return
     if (!this.draft.trim()) return
-    const wait = autoSendDelay(Date.now(), this.lastTextAt, this.settings.autoSendMs, this.pending.size > 0, this.inSpeech)
+    const wait = autoSendDelay(Date.now(), this.lastTextAt, turnWait(this.draft, this.settings.autoSendMs), this.pending.size > 0, this.inSpeech)
     if (wait > 0) { this.autoTimer = window.setTimeout(() => void this.flushAuto(), wait); return }
     const text = this.draft.trim()
     this.draft = ''
@@ -734,11 +768,24 @@ export class VoiceCall {
         }
         this.add({ who: 'kiro', text: spoken })
         this.lastSpoken = spoken
+        void this.followReplyLanguage(spoken)
         // Don't talk over the user while they are recording.
         if (!this.capturing) this.say(spoken)
       }
     }
     if (this.waiting) { this.waiting = false; this.settle() }
+  }
+
+  /** If the reply has sentences in another language (a lesson), listen for it too. */
+  private async followReplyLanguage(spoken: string): Promise<void> {
+    const foreign = foreignPart(spoken)
+    if (!foreign) { this.followLang = ''; return }
+    try {
+      const r = await this.api.raw('/apps/voice-call/api/lang', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: foreign }),
+      })
+      if (r.ok) this.followLang = STT_CODE[((await r.json()) as { lang: string }).lang] ?? ''
+    } catch { /* keep the previous choice */ }
   }
 
   // ---- speech out ----

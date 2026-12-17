@@ -95,7 +95,9 @@ SAMPLES = {
 _STOP = {
     "pt": (
         "não você está são bom dia olá obrigada obrigado tudo uma para com que de os "
-        "as em do da dos das muito também isso então mas como ele ela"
+        "as em do da dos das muito também isso então mas como ele ela "
+        "um quanto quanta custa onde fica eu tenho quero aqui conta café "
+        "boa noite tarde desculpa sim ou seu sua meu minha"
     ).split(),
     "es": (
         "el los las una para con que de del está son muy gracias también pero como "

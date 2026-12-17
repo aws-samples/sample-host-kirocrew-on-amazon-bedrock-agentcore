@@ -107,9 +107,12 @@ export function nextRate(cur: number, cmd: RateCommand): number {
  * held up by noise; while a recognition is still running, wait up to 3 s more.
  * Returns ms to wait, or 0 to send now.
  */
-export function autoSendDelay(now: number, lastTextAt: number, autoSendMs: number, pending: boolean): number {
+export function autoSendDelay(now: number, lastTextAt: number, autoSendMs: number, pending: boolean, hearing = false): number {
   const due = lastTextAt + autoSendMs
   if (now < due) return Math.max(500, due - now)
-  if (pending && now < due + 3000) return 400
+  // Still talking (the current segment is not transcribed yet): hold, but cap
+  // it so constant background noise cannot block sending forever.
+  if (hearing && now < due + 30_000) return 400
+  if (pending && now < due + 8000) return 400
   return 0
 }

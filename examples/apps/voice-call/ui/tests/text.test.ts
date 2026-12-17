@@ -38,7 +38,10 @@ describe('voice-call text rules', () => {
     expect(autoSendDelay(5800, 1000, 5000, false)).toBe(500)
     expect(autoSendDelay(6000, 1000, 5000, false)).toBe(0)
     expect(autoSendDelay(6000, 1000, 5000, true)).toBe(400)
-    expect(autoSendDelay(9001, 1000, 5000, true)).toBe(0)
+    expect(autoSendDelay(9001, 1000, 5000, true)).toBe(400)
+    expect(autoSendDelay(14001, 1000, 5000, true)).toBe(0)
+    expect(autoSendDelay(20000, 1000, 5000, false, true)).toBe(400)
+    expect(autoSendDelay(36001, 1000, 5000, false, true)).toBe(0)
   })
 
   it('reads only what makes sense aloud', () => {

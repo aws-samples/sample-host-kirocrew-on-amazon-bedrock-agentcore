@@ -1,6 +1,6 @@
 {
   "name": "voice-call",
-  "version": "0.3.0",
+  "version": "0.3.2",
   "displayName": "语音通话",
   "description": "Talk to Kiro out loud from any chat, on a phone or a laptop. Each reply is read by a native Amazon Polly voice for its language (ten languages; pick the voice and speed per language), and speech is recognized with Amazon Transcribe. Without AWS it falls back to Kiro Crew's recognizer and the browser voice. Every request goes to Kiro in that chat, so answers use its memory, tools and approvals.",
   "author": "sample-host-kirocrew-on-amazon-bedrock-agentcore",
@@ -45,6 +45,36 @@
         "entryPoint": "dist/session-control.mjs",
         "label": "语音通话",
         "icon": "AudioLines"
+      }
+    ],
+    "messageActions": [
+      {
+        "id": "read",
+        "title": "朗读（Polly）",
+        "entry": "dist/read-aloud.mjs",
+        "roles": [
+          "assistant"
+        ],
+        "format": "plain",
+        "maxChars": 32000,
+        "popover": {
+          "width": 240,
+          "maxHeight": 120
+        }
+      },
+      {
+        "id": "stop",
+        "title": "停止朗读",
+        "entry": "dist/stop-reading.mjs",
+        "roles": [
+          "assistant"
+        ],
+        "format": "plain",
+        "maxChars": 1,
+        "popover": {
+          "width": 200,
+          "maxHeight": 120
+        }
       }
     ]
   },

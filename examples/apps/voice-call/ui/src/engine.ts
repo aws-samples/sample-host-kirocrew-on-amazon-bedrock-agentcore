@@ -657,7 +657,7 @@ export class VoiceCall {
 
   private armAuto(): void {
     this.clearAuto()
-    const wait = autoSendDelay(Date.now(), this.lastTextAt, this.settings.autoSendMs, this.pending.size > 0) || 1
+    const wait = autoSendDelay(Date.now(), this.lastTextAt, this.settings.autoSendMs, this.pending.size > 0, this.inSpeech) || 1
     this.autoTimer = window.setTimeout(() => void this.flushAuto(), wait)
   }
 
@@ -666,13 +666,14 @@ export class VoiceCall {
     this.autoTimer = null
     if (!this.running || this.mode !== 'auto') return
     if (!this.draft.trim()) return
-    const wait = autoSendDelay(Date.now(), this.lastTextAt, this.settings.autoSendMs, this.pending.size > 0)
+    const wait = autoSendDelay(Date.now(), this.lastTextAt, this.settings.autoSendMs, this.pending.size > 0, this.inSpeech)
     if (wait > 0) { this.autoTimer = window.setTimeout(() => void this.flushAuto(), wait); return }
     const text = this.draft.trim()
     this.draft = ''
     this.emit()
     if (!text) return
     this.add({ who: 'you', text })
+    this.flash(t('heard.sent', text.length > 12 ? text.slice(0, 12) + '…' : text))
     await this.sendSafely(text)
   }
 

@@ -17,7 +17,8 @@ settings page says so (GET-free: POST /api/status).
 - Credentials: the AWS profile named in VOICE_CALL_AWS_PROFILE or in the file
   backend/aws-profile (one line, the profile name only), otherwise the
   default chain (inside KiroCrew on AgentCore, the runtime's IAM role).
-  Needed: polly:SynthesizeSpeech, and transcribe:StartStreamTranscription.
+  Needed: polly:SynthesizeSpeech, polly:DescribeVoices (status check only) and
+  transcribe:StartStreamTranscription.
 - VOICE_CALL_AWS_REGION picks the region (default AWS_REGION, then us-east-1).
 - Logs carry no recognized or spoken text: only kind, size, language, outcome.
 """
@@ -98,6 +99,62 @@ def _synth(text: str, chosen=None, lang=None, rates=None) -> bytes:
     )
 
 
+# ---- read aloud on this computer's speakers (macOS afplay) ----
+# The chat's read-aloud menu hands the text here and closes at once, so playback
+# keeps going while the user scrolls, clicks elsewhere or opens another chat.
+import subprocess  # noqa: E402
+import tempfile  # noqa: E402
+import threading  # noqa: E402
+
+_speak_lock = threading.Lock()
+_speak_gen = 0
+_speak_proc: "subprocess.Popen[bytes] | None" = None
+
+
+def can_play_here() -> bool:
+    return sys.platform == "darwin" and pathlib.Path("/usr/bin/afplay").exists()
+
+
+def _speak_stop() -> None:
+    global _speak_gen, _speak_proc
+    with _speak_lock:
+        _speak_gen += 1
+        if _speak_proc and _speak_proc.poll() is None:
+            _speak_proc.terminate()
+        _speak_proc = None
+
+
+def _speak_worker(parts: list[str], gen: int) -> None:
+    global _speak_proc
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=2) as pool, tempfile.TemporaryDirectory() as tmp:
+        nxt = pool.submit(_synth, parts[0]) if parts else None
+        for i in range(len(parts)):
+            if gen != _speak_gen or nxt is None:
+                return
+            try:
+                audio = nxt.result()
+            except Exception as e:
+                _log(kind="speak", ok=False, error=type(e).__name__)
+                return
+            nxt = pool.submit(_synth, parts[i + 1]) if i + 1 < len(parts) else None
+            f = pathlib.Path(tmp) / f"{i}.mp3"
+            f.write_bytes(audio)
+            with _speak_lock:
+                if gen != _speak_gen:
+                    return
+                _speak_proc = subprocess.Popen(["/usr/bin/afplay", str(f)])
+                proc = _speak_proc
+            proc.wait()
+    _log(kind="speak", ok=True, sentences=len(parts))
+
+
+def _speak_start(parts: list[str]) -> None:
+    _speak_stop()
+    threading.Thread(target=_speak_worker, args=(parts, _speak_gen), daemon=True).start()
+
+
 def _check_status() -> dict:
     """Is speech available? Cached for 5 minutes; costs one DescribeVoices call."""
     global _status
@@ -105,8 +162,7 @@ def _check_status() -> dict:
         return _status[1]
     out: dict = {"region": REGION, "polly": False, "transcribe": False}
     try:
-        # Uses only polly:SynthesizeSpeech, the permission speaking needs anyway.
-        _synth("好")
+        _polly_client().describe_voices(LanguageCode="cmn-CN")
         out["polly"] = True
     except Exception as e:  # no credentials, no permission, no network
         out["error"] = f"{type(e).__name__}: {str(e)[:160]}"
@@ -221,6 +277,20 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(401, {"error": "unsigned"})
         url = urlsplit(self.path)
         route = url.path
+        if route == "/api/speak":
+            req = self._json(body)
+            if req is None:
+                return self._send(400, {"error": "bad json"})
+            if not can_play_here():
+                return self._send(409, {"error": "no local speaker", "local": False})
+            parts = [str(x)[:MAX_TEXT] for x in (req.get("parts") or []) if str(x).strip()][:400]
+            if not parts:
+                return self._send(400, {"error": "nothing to read"})
+            _speak_start(parts)
+            return self._send(200, {"ok": True, "sentences": len(parts)})
+        if route == "/api/speak/stop":
+            _speak_stop()
+            return self._send(200, {"ok": True})
         if route == "/api/status":
             return self._send(200, _check_status())
         if route == "/api/voices":
